@@ -19,7 +19,7 @@ jobs:
   trivy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Scan the source (dependencies, secrets, Dockerfile)
         run: |
           docker run --rm -v "$PWD:/src:ro" "$TRIVY_IMAGE" fs \
@@ -37,7 +37,7 @@ jobs:
     env:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: env.SNYK_TOKEN != ''
       - uses: actions/setup-go@v7
         if: env.SNYK_TOKEN != ''
@@ -63,7 +63,7 @@ jobs:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: env.SONAR_TOKEN != ''
         with:
           fetch-depth: 0
