@@ -83,6 +83,29 @@ func (e *Engine) SetOfflineAfter(n int) { e.offlineAfter = max(n, 1) }
 // OfflineAfter returns the current threshold.
 func (e *Engine) OfflineAfter() int { return e.offlineAfter }
 
+// Forget drops clients from the engine as if they had never been seen, after
+// they were deleted from Atlantis. A forgotten MAC that shows up again gets
+// client.joined, like any new device.
+func (e *Engine) Forget(macs ...string) {
+	for _, m := range macs {
+		delete(e.known, m)
+		delete(e.clientOn, m)
+		delete(e.misses, m)
+	}
+}
+
+// ForgetAllClients drops every client, after the client list was cleared.
+// The next client poll is a baseline again, as on a fresh store, so the
+// devices still connected come back quietly instead of each announcing
+// client.joined.
+func (e *Engine) ForgetAllClients() {
+	e.known = map[string]bool{}
+	e.clientOn = map[string]bool{}
+	e.misses = map[string]int{}
+	e.baseline = true
+	e.clientsSeen = false
+}
+
 func clientPayload(c deco.WifiClient) map[string]any {
 	return map[string]any{"name": c.Name, "ip": c.IP, "node": c.NodeID, "band": c.Band, "network": c.Network, "wired": c.Wired}
 }
