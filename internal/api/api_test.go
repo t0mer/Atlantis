@@ -524,3 +524,40 @@ func TestSetupPasswordMinimumIsSix(t *testing.T) {
 		t.Fatalf("6 characters rejected: %d", code)
 	}
 }
+
+func TestDeleteClients(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	const phone, random = "aa:bb:cc:dd:ee:01", "02:bb:cc:dd:ee:02"
+	if code, _, _ := e.do(t, "DELETE", "/api/v1/clients/"+phone, "", false); code != 403 {
+		t.Fatal("delete without the CSRF token must be refused")
+	}
+	if code, _, raw := e.do(t, "DELETE", "/api/v1/clients/AA-BB-CC-DD-EE-01", "", true); code != 204 {
+		t.Fatalf("delete one: %d %s", code, raw)
+	}
+	if code, _, _ := e.do(t, "GET", "/api/v1/clients/"+phone, "", false); code != 404 {
+		t.Fatal("deleted client still listed")
+	}
+	if code, _, _ := e.do(t, "DELETE", "/api/v1/clients/"+phone, "", true); code != 404 {
+		t.Fatal("deleting an unknown client must answer 404")
+	}
+	if code, _, _ := e.do(t, "POST", "/api/v1/clients/delete", `{"macs":[]}`, true); code != 400 {
+		t.Fatal("an empty selection must answer 400")
+	}
+	if code, m, raw := e.do(t, "POST", "/api/v1/clients/delete", `{"macs":["`+random+`","`+phone+`"]}`, true); code != 200 || m["deleted"] != float64(1) {
+		t.Fatalf("delete selected: %d %s", code, raw)
+	}
+	if code, _, _ := e.do(t, "DELETE", "/api/v1/clients", `{"confirm":"yes"}`, true); code != 400 {
+		t.Fatal("clearing the list must be confirmed")
+	}
+	if code, _, raw := e.do(t, "DELETE", "/api/v1/clients", `{"confirm":"DELETE"}`, true); code != 200 {
+		t.Fatalf("clear: %d %s", code, raw)
+	}
+	if _, _, cl := e.do(t, "GET", "/api/v1/clients", "", false); strings.TrimSpace(cl) != "[]" {
+		t.Fatalf("clients after clearing: %s", cl)
+	}
+	_, _, audit := e.do(t, "GET", "/api/v1/audit", "", false)
+	if !strings.Contains(audit, "client.delete") || !strings.Contains(audit, "client.delete_all") {
+		t.Fatalf("audit: %s", audit)
+	}
+}

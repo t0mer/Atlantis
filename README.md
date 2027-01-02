@@ -34,7 +34,7 @@ It is a single Go binary with the web UI built in. It runs on a Raspberry Pi, a 
 
 - **Mesh at a glance.** See whether the internet is up and how many Decos and devices are online. The mesh is drawn as a tree that shows how each satellite connects back (wired or wireless, with signal bars).
 - **24-hour presence strips** for every Deco and device. They show when each one was online, with changes marked.
-- **Clients.** Search and filter by online state, Deco, band, network (main, guest, IoT) and watched. Each device shows its current speed, a 24-hour strip and a detail page with presence, throughput and connection history over 24 hours, 7 days or 30 days.
+- **Clients.** Search and filter by online state, Deco, band, network (main, guest, IoT) and watched. Each device shows its current speed, a 24-hour strip and a detail page with presence, throughput and connection history over 24 hours, 7 days or 30 days. Old or one-time devices can be deleted from Atlantis one by one, by selection, or all at once; nothing changes on the Deco.
 - **Rename devices everywhere.** Give a device a name and it is renamed on the Deco too, so the Deco app shows it (Hebrew names work). Tick "Only in Atlantis" to keep a name to Atlantis. Tags and a "watch" flag are stored in Atlantis.
 - **Decos.** Model, firmware (with a notice when an update is available), IP and MAC, role, backhaul, and the devices connected to each one.
 - **Connect from the browser.** Atlantis starts without a Deco. Add the main Deco's address and your TP-Link ID on the first page, and change or remove it later in Settings. Atlantis signs in to check the details before it saves them.
@@ -315,6 +315,9 @@ The UI uses the REST API under `/api/v1`. The OpenAPI spec is at `/api/openapi.y
 | `GET` | `/api/v1/nodes`, `/api/v1/nodes/{id}?range=24h\|7d\|30d` | Decos, and one Deco with its history |
 | `GET` | `/api/v1/clients?q=&online=&node=&band=&network=` | Devices |
 | `GET` / `PATCH` | `/api/v1/clients/{mac}` | One device with history; set `alias` (also renames it on the Deco unless `local_only`), `watch`, `tags` |
+| `DELETE` | `/api/v1/clients/{mac}` | Delete a device and its history from Atlantis (the Deco is not changed; it shows up as new if it connects again) |
+| `POST` | `/api/v1/clients/delete` | Delete the devices listed in `macs`, as above |
+| `DELETE` | `/api/v1/clients` | Clear the device list, with `{"confirm":"DELETE"}`; Decos and their history stay |
 | `GET` / `PATCH` | `/api/v1/wifi` | Wi-Fi, with `editable` listing the changes allowed per network. `PATCH` changes one network, for example `{"network":"guest","enable":false}` or `{"network":"host","ssid":"...","password":"..."}` (`ssh` transport only). |
 | `GET` / `POST` / `PUT` / `DELETE` | `/api/v1/deco` | The Deco connection: show it, add it (checked by signing in first), change it, or remove it with `{"confirm":"REMOVE"}`. The password is never returned. |
 | `GET` | `/api/v1/firmware` | Available firmware updates |

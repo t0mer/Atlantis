@@ -120,3 +120,26 @@ func TestWANIPChange(t *testing.T) {
 		t.Fatal("unsupported WAN must be quiet")
 	}
 }
+
+func TestForget(t *testing.T) {
+	e := New(map[string]bool{"a": true, "b": true}, 1)
+	e.Clients([]deco.WifiClient{cl("a", true), cl("b", false)})
+
+	e.Forget("a", "b")
+	if _, p := e.Clients(nil); len(p) != 0 {
+		t.Fatalf("forgotten clients still tracked: %v", p)
+	}
+	// A forgotten device that reconnects is new again.
+	if ev, _ := e.Clients([]deco.WifiClient{cl("a", true)}); !reflect.DeepEqual(types(ev), []string{"client.joined:a"}) {
+		t.Fatalf("got %v", types(ev))
+	}
+
+	// Clearing every client makes the next poll a quiet baseline.
+	e.ForgetAllClients()
+	if ev, p := e.Clients([]deco.WifiClient{cl("a", true), cl("c", true)}); len(ev) != 0 || !p["a"] || !p["c"] {
+		t.Fatalf("baseline poll: %v %v", types(ev), p)
+	}
+	if ev, _ := e.Clients([]deco.WifiClient{cl("a", true), cl("c", true), cl("d", true)}); !reflect.DeepEqual(types(ev), []string{"client.joined:d"}) {
+		t.Fatalf("got %v", types(ev))
+	}
+}

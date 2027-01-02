@@ -239,6 +239,39 @@ paths:
         - { name: network, in: query, schema: { type: string } }
         - { name: q, in: query, schema: { type: string }, description: "matches name, alias, MAC, IP" }
       responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Client" } } } } } }
+    delete:
+      summary: Clear the client list in Atlantis
+      description: |
+        Deletes every client with its presence and throughput history and all client events, in
+        Atlantis only. Nothing changes on the Deco: no device is blocked or disconnected. The devices
+        still connected come back at the next poll as a fresh list, without client.joined events.
+        Decos, their history and other events stay.
+      security: [ { session: [], csrf: [] } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [confirm], properties: { confirm: { type: string, enum: [DELETE] } } } } }
+      responses:
+        "200": { description: Cleared, content: { application/json: { schema: { type: object, properties: { deleted: { type: integer } } } } } }
+        "400": { description: Not confirmed }
+  /api/v1/clients/delete:
+    post:
+      summary: Delete the selected clients and their history from Atlantis
+      description: |
+        As `DELETE /api/v1/clients/{mac}` for each MAC listed. MACs Atlantis doesn't know are skipped;
+        `deleted` says how many clients were removed.
+      security: [ { session: [], csrf: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [macs]
+              properties:
+                macs: { type: array, minItems: 1, maxItems: 1000, items: { type: string } }
+      responses:
+        "200": { description: Deleted, content: { application/json: { schema: { type: object, properties: { deleted: { type: integer } } } } } }
+        "400": { description: No MACs, or more than 1000 }
   /api/v1/clients/{mac}:
     get:
       summary: Client detail and presence/throughput history, and whether the Deco can rename it (can_rename_on_deco)
@@ -270,6 +303,15 @@ paths:
         "404": { description: Unknown client, or the Deco doesn't list it right now (nothing saved) }
         "502": { description: "The Deco refused the name, or did not confirm it (it may have taken it); nothing saved in Atlantis" }
         "503": { description: The Deco session is paused or blocked (nothing saved) }
+    delete:
+      summary: Delete a client and its history from Atlantis
+      description: |
+        Deletes the client with its presence and throughput history and its events, in Atlantis
+        only. Nothing changes on the Deco: the device is not blocked or disconnected. If it is still
+        connected, or connects again, it shows up as a new device (client.joined).
+      security: [ { session: [], csrf: [] } ]
+      parameters: [ { name: mac, in: path, required: true, schema: { type: string } } ]
+      responses: { "204": { description: Deleted }, "404": { description: Unknown client } }
   /api/v1/wifi:
     get:
       summary: Wi-Fi bands and networks (no passwords), plus which fields Atlantis may change per network

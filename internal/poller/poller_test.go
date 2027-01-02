@@ -231,3 +231,51 @@ func TestSetIntervalsRestartsTimers(t *testing.T) {
 		t.Fatalf("not applied: %v", p.opts)
 	}
 }
+
+func TestDeleteClients(t *testing.T) {
+	f := &fakeDeco{clients: []deco.WifiClient{{MAC: "c1", Online: true}, {MAC: "c2", Online: true}}}
+	p, st, no, _, _ := setup(t, f)
+	ctx := context.Background()
+	p.Fast(ctx)
+	f.mu.Lock()
+	f.clients = f.clients[1:] // c1 leaves; c2 stays connected
+	f.mu.Unlock()
+
+	if n, err := p.DeleteClients(ctx, []string{"c1", "c2"}, false); err != nil || n != 2 {
+		t.Fatalf("deleted %d, %v", n, err)
+	}
+	p.Fast(ctx)
+	// c1 is gone for good: no row and no offline samples recorded for it.
+	if _, err := st.GetClient(ctx, 1, "c1"); err == nil {
+		t.Fatal("c1 came back though it is not connected")
+	}
+	if hist, _ := st.ClientHistory(ctx, 1, "c1", time.Time{}); len(hist) != 0 {
+		t.Fatalf("c1 history recorded after delete: %+v", hist)
+	}
+	// c2 is still connected, so it shows up again as a new device.
+	if _, err := st.GetClient(ctx, 1, "c2"); err != nil {
+		t.Fatal("c2 should be back as a new device:", err)
+	}
+	evs, _ := st.Events(ctx, 1, store.EventFilter{})
+	if len(evs) != 1 || evs[0].Type != "client.joined" || evs[0].Subject != "c2" {
+		t.Fatalf("events: %+v", evs)
+	}
+
+	// Clearing the whole list brings the connected devices back quietly.
+	no.mu.Lock()
+	no.got = nil
+	no.mu.Unlock()
+	if n, err := p.DeleteClients(ctx, nil, true); err != nil || n != 1 {
+		t.Fatalf("cleared %d, %v", n, err)
+	}
+	p.Fast(ctx)
+	if left, _ := st.Clients(ctx, 1); len(left) != 1 || left[0].MAC != "c2" {
+		t.Fatalf("clients: %+v", left)
+	}
+	evs, _ = st.Events(ctx, 1, store.EventFilter{})
+	no.mu.Lock()
+	defer no.mu.Unlock()
+	if len(evs) != 0 || len(no.got) != 0 {
+		t.Fatalf("a cleared list must not announce every device: %+v %v", evs, no.got)
+	}
+}

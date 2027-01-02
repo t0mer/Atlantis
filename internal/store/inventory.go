@@ -211,6 +211,65 @@ func (s *Store) UpdateClientMeta(ctx context.Context, networkID int64, mac strin
 	return c, err
 }
 
+// clientHistoryTables hold a client's recorded history, keyed by mac.
+var clientHistoryTables = []string{"client_samples", "client_rollups"}
+
+// DeleteClients removes the given clients from Atlantis with everything
+// recorded for them: samples, hourly rollups and their client events. It
+// changes nothing on the Deco. It returns how many clients were removed;
+// MACs that are not stored are skipped.
+func (s *Store) DeleteClients(ctx context.Context, networkID int64, macs []string) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var n int64
+	for _, mac := range macs {
+		for _, t := range clientHistoryTables {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE network_id=? AND mac=?`, networkID, mac); err != nil {
+				return 0, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE network_id=? AND subject=? AND type LIKE 'client.%'`, networkID, mac); err != nil {
+			return 0, err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM clients WHERE network_id=? AND mac=?`, networkID, mac)
+		if err != nil {
+			return 0, err
+		}
+		k, _ := res.RowsAffected()
+		n += k
+	}
+	return n, tx.Commit()
+}
+
+// DeleteAllClients clears the site's client list: every client, its
+// history and all client events. Nodes, node history and other events
+// stay. It changes nothing on the Deco and returns how many clients were
+// removed.
+func (s *Store) DeleteAllClients(ctx context.Context, networkID int64) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	for _, t := range clientHistoryTables {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE network_id=?`, networkID); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE network_id=? AND type LIKE 'client.%'`, networkID); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM clients WHERE network_id=?`, networkID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, tx.Commit()
+}
+
 // NodeSample is one node observation.
 type NodeSample struct {
 	NodeID                 string

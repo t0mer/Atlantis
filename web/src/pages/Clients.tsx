@@ -3,10 +3,10 @@ import { Eye } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
-import { useClients, useNodes } from "../api/hooks";
+import { useClients, useDeleteClients, useNodes } from "../api/hooks";
 import type { Client, Point } from "../api/types";
 import { PresenceStrip } from "../components/Presence";
-import { Bars, Empty, Input, PageTitle, StatusMark, selectClass } from "../components/ui";
+import { Bars, Button, Confirm, Empty, Input, PageTitle, StatusMark, selectClass, useToast } from "../components/ui";
 import { ago, bandLabel, networkLabel, rate } from "../lib/format";
 
 function Spark({ mac, label }: { mac: string; label: string }) {
@@ -40,6 +40,10 @@ export function Clients() {
   const { data: nodes = [] } = useNodes();
   const [params, setParams] = useSearchParams();
   const [sort, setSort] = useState<"name" | "down" | "seen">("name");
+  const del = useDeleteClients();
+  const toast = useToast();
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [confirming, setConfirming] = useState<"" | "selected" | "all">("");
   const f: Filters = {
     q: params.get("q") ?? "",
     state: params.get("state") ?? "",
@@ -65,6 +69,22 @@ export function Clients() {
           : Number(b.online) - Number(a.online) || a.display_name.localeCompare(b.display_name),
     );
   const online = clients.filter((c) => c.online).length;
+  // Only devices still listed count, so a deleted or filtered-out device is never deleted by mistake.
+  const selected = shown.filter((c) => picked.has(c.mac)).map((c) => c.mac);
+  const allShownPicked = shown.length > 0 && selected.length === shown.length;
+  const toggle = (mac: string, on: boolean) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (on) n.add(mac);
+      else n.delete(mac);
+      return n;
+    });
+  const deleted = (n: number) => {
+    setConfirming("");
+    setPicked(new Set());
+    toast(n === 1 ? "1 device deleted" : `${n} devices deleted`);
+  };
+  const failed = (e: unknown) => toast((e as Error).message, "bad");
   const select = (k: keyof Filters, label: string, opts: [string, string][]) => (
     <label className="text-sm">
       <span className="sr-only">{label}</span>
@@ -79,7 +99,23 @@ export function Clients() {
   );
   return (
     <>
-      <PageTitle aside={<p className="text-sm text-drift">{online} online of {clients.length} seen</p>}>Clients</PageTitle>
+      <PageTitle
+        aside={
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-sm text-drift">
+              {online} online of {clients.length} seen
+            </p>
+            {selected.length > 0 && (
+              <Button tone="danger" onClick={() => setConfirming("selected")}>
+                Delete {selected.length} selected
+              </Button>
+            )}
+            {clients.length > 0 && <Button onClick={() => setConfirming("all")}>Clear list</Button>}
+          </div>
+        }
+      >
+        Clients
+      </PageTitle>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Input placeholder="Search name, MAC, IP or tag" value={f.q} onChange={(e) => set("q", e.target.value)} className="max-w-xs" aria-label="Search" />
         {select("state", "State", [["", "Online and offline"], ["online", "Online"], ["offline", "Offline"]])}
@@ -102,6 +138,15 @@ export function Clients() {
         <table className="w-full min-w-[640px] text-sm">
           <thead className="border-b border-line text-left text-xs text-drift">
             <tr>
+              <th className="w-8 py-2 pl-3 font-normal">
+                <input
+                  type="checkbox"
+                  aria-label="Select all shown devices"
+                  checked={allShownPicked}
+                  onChange={(e) => setPicked(e.target.checked ? new Set(shown.map((c) => c.mac)) : new Set())}
+                  className="accent-lagoon"
+                />
+              </th>
               <th className="px-3 py-2 font-normal">Device</th>
               <th className="px-3 py-2 font-normal">Deco</th>
               <th className="px-3 py-2 font-normal">Connection</th>
@@ -113,6 +158,15 @@ export function Clients() {
           <tbody>
             {shown.map((c) => (
               <tr key={c.mac} className="border-t border-line first:border-t-0 hover:bg-sea">
+                <td className="py-2 pl-3">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${c.display_name}`}
+                    checked={picked.has(c.mac)}
+                    onChange={(e) => toggle(c.mac, e.target.checked)}
+                    className="accent-lagoon"
+                  />
+                </td>
                 <td className="px-3 py-2">
                   <Link to={`/clients/${encodeURIComponent(c.mac)}`} className="flex items-center gap-2">
                     <StatusMark online={c.online} subject={c.mac} />
@@ -161,6 +215,35 @@ export function Clients() {
           <Empty>{clients.length ? "No devices match these filters." : "No devices seen yet. They appear after the first poll."}</Empty>
         )}
       </div>
+      <Confirm
+        open={confirming === "selected"}
+        onOpenChange={(v) => setConfirming(v ? "selected" : "")}
+        title={selected.length === 1 ? "Delete 1 device?" : `Delete ${selected.length} devices?`}
+        body={
+          <p>
+            Atlantis forgets the selected devices with their names, tags, history and events. The Deco is not changed: nothing is blocked or
+            disconnected, and a device that connects again shows up as new.
+          </p>
+        }
+        action="Delete"
+        busy={del.some.isPending}
+        onConfirm={() => del.some.mutate(selected, { onSuccess: (r) => deleted(r.deleted), onError: failed })}
+      />
+      <Confirm
+        open={confirming === "all"}
+        onOpenChange={(v) => setConfirming(v ? "all" : "")}
+        title="Clear the client list?"
+        body={
+          <p>
+            Atlantis deletes all {clients.length} devices with their names, tags, history and events. The Deco is not changed, and your Decos and their
+            history stay. Devices that are connected come back at the next poll as a fresh list.
+          </p>
+        }
+        action="Clear list"
+        typed="DELETE"
+        busy={del.all.isPending}
+        onConfirm={() => del.all.mutate(undefined, { onSuccess: (r) => deleted(r.deleted), onError: failed })}
+      />
     </>
   );
 }

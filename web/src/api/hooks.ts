@@ -69,6 +69,23 @@ export function useUpdateClient(mac: string) {
   });
 }
 
+// Deleting devices changes Atlantis only; nothing is sent to the Deco.
+export function useDeleteClients() {
+  const qc = useQueryClient();
+  const done = () => ["clients", "events", "network"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+  return {
+    one: useMutation({ mutationFn: (mac: string) => api(`/api/v1/clients/${encodeURIComponent(mac)}`, { method: "DELETE" }), onSuccess: done }),
+    some: useMutation({
+      mutationFn: (macs: string[]) => api<{ deleted: number }>("/api/v1/clients/delete", { method: "POST", body: { macs } }),
+      onSuccess: done,
+    }),
+    all: useMutation({
+      mutationFn: () => api<{ deleted: number }>("/api/v1/clients", { method: "DELETE", body: { confirm: "DELETE" } }),
+      onSuccess: done,
+    }),
+  };
+}
+
 export function useSetWifi() {
   const done = useInvalidate(["wifi"]);
   return useMutation({
