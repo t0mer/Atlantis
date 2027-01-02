@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { useClient, useEvents, useNodes, useUpdateClient, type Range } from "../api/hooks";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useClient, useDeleteClients, useEvents, useNodes, useUpdateClient, type Range } from "../api/hooks";
 import { ThroughputChart } from "../components/Charts";
 import { PresenceStrip } from "../components/Presence";
 import { RangeTabs } from "../components/RangeTabs";
-import { Bars, Button, ErrorNote, Field, Input, OnlineLabel, Panel, Switch, useToast } from "../components/ui";
+import { Bars, Button, Confirm, ErrorNote, Field, Input, OnlineLabel, Panel, Switch, useToast } from "../components/ui";
 import { ago, bandLabel, eventText, networkLabel, rate } from "../lib/format";
 import { useNames } from "../lib/names";
 
@@ -26,6 +26,9 @@ export function ClientDetail() {
   const { data: nodes = [] } = useNodes();
   const { data: events = [] } = useEvents();
   const update = useUpdateClient(mac);
+  const del = useDeleteClients();
+  const navigate = useNavigate();
+  const [deleting, setDeleting] = useState(false);
   const toast = useToast();
   const name = useNames();
   const c = data?.client;
@@ -174,6 +177,32 @@ export function ClientDetail() {
           </ul>
         </Panel>
       )}
+
+      <Panel title="Delete from Atlantis">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-drift">
+            Deletes this device and its history from Atlantis only. It is not blocked or disconnected on the Deco; if it connects again, it shows up as a
+            new device.
+          </p>
+          <Button tone="danger" onClick={() => setDeleting(true)}>
+            Delete device
+          </Button>
+        </div>
+      </Panel>
+      <Confirm
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete ${c.display_name}?`}
+        body={<p>Atlantis forgets this device: its name, tags, watch flag, presence and throughput history and its events. The Deco is not changed.</p>}
+        action="Delete"
+        busy={del.one.isPending}
+        onConfirm={() =>
+          del.one.mutate(c.mac, {
+            onSuccess: () => (setDeleting(false), toast("Device deleted"), navigate("/clients")),
+            onError: (e) => toast((e as Error).message, "bad"),
+          })
+        }
+      />
     </div>
   );
 }
