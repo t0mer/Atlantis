@@ -265,3 +265,55 @@ func TestHasSealed(t *testing.T) {
 		t.Fatalf("a sealed setting must count: %q", v)
 	}
 }
+
+func TestDeleteClients(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	n, _ := s.EnsureNetwork(ctx, Network{Host: "h", Transport: "ssh"})
+	const a, b = "aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"
+	cl := []deco.WifiClient{{MAC: a, Online: true}, {MAC: b, Online: true}}
+	if err := s.SaveClients(ctx, n.ID, cl, map[string]bool{a: true, b: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.SaveNodes(ctx, n.ID, []deco.Device{{ID: "m", Master: true, Online: true}})
+	s.AddSamples(ctx, n.ID, []NodeSample{{NodeID: "m", Online: true}}, []ClientSample{{MAC: a, Online: true}, {MAC: b, Online: true}})
+	for _, e := range []Event{{Type: "client.joined", Subject: a}, {Type: "client.joined", Subject: b}, {Type: "node.offline", Subject: "m"}} {
+		if _, err := s.AddEvent(ctx, n.ID, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	since := time.Unix(0, 0)
+	if got, err := s.DeleteClients(ctx, n.ID, []string{a, "aa:bb:cc:dd:ee:99"}); err != nil || got != 1 {
+		t.Fatalf("deleted %d, %v; want 1 (unknown MACs are skipped)", got, err)
+	}
+	if _, err := s.GetClient(ctx, n.ID, a); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted client still stored: %v", err)
+	}
+	if h, _ := s.ClientHistory(ctx, n.ID, a, since); len(h) != 0 {
+		t.Fatalf("deleted client kept its history: %+v", h)
+	}
+	if h, _ := s.ClientHistory(ctx, n.ID, b, since); len(h) != 1 {
+		t.Fatalf("other client lost its history: %+v", h)
+	}
+	ev, _ := s.Events(ctx, n.ID, EventFilter{Since: since})
+	if len(ev) != 2 {
+		t.Fatalf("want the other client's and the node's events, got %+v", ev)
+	}
+
+	if got, err := s.DeleteAllClients(ctx, n.ID); err != nil || got != 1 {
+		t.Fatalf("deleted %d, %v; want 1", got, err)
+	}
+	if left, _ := s.Clients(ctx, n.ID); len(left) != 0 {
+		t.Fatalf("clients left: %+v", left)
+	}
+	ev, _ = s.Events(ctx, n.ID, EventFilter{Since: since})
+	if len(ev) != 1 || ev[0].Type != "node.offline" {
+		t.Fatalf("node events must stay: %+v", ev)
+	}
+	if nodes, _ := s.Nodes(ctx, n.ID); len(nodes) != 1 {
+		t.Fatal("nodes must stay")
+	}
+	if h, _ := s.NodeHistory(ctx, n.ID, "m", since); len(h) != 1 {
+		t.Fatal("node history must stay")
+	}
+}
