@@ -65,9 +65,13 @@ type Poller struct {
 	log     *slog.Logger
 	now     func() time.Time
 
-	engine  *events.Engine
-	refresh chan struct{}
-	retime  chan Intervals
+	engine *events.Engine
+	// clientsMu keeps DeleteClients out of the client half of a fast poll,
+	// so a poll in flight cannot write a deleted client's row or samples
+	// back. The engine is otherwise only touched on the Run goroutine.
+	clientsMu sync.Mutex
+	refresh   chan struct{}
+	retime    chan Intervals
 
 	mu   sync.RWMutex
 	snap Snapshot
@@ -161,7 +165,8 @@ func (p *Poller) Run(ctx context.Context) {
 			p.Slow(ctx)
 			p.Fast(ctx)
 		case iv := <-p.retime:
-			// opts and the engine are only touched on this goroutine.
+			// opts and the engine are only touched on this goroutine
+			// (DeleteClients aside, under clientsMu).
 			p.opts.Fast, p.opts.Slow, p.opts.OfflineAfter = iv.Fast, iv.Slow, iv.OfflineAfter
 			p.engine.SetOfflineAfter(iv.OfflineAfter)
 			resetTimer(fast, jitter(iv.Fast))
@@ -224,9 +229,28 @@ func (p *Poller) Fast(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	evs, presence := p.engine.Clients(list)
-	if err = p.store.SaveClients(ctx, p.opts.NetworkID, list, presence); err != nil {
+	p.clientsMu.Lock()
+	evs, err := p.recordClients(ctx, list)
+	p.clientsMu.Unlock()
+	if err != nil {
 		return
+	}
+	p.mu.Lock()
+	p.snap.Clients, p.snap.FastAt = list, p.now()
+	p.mu.Unlock()
+	p.emit(ctx, evs)
+	if p.metrics != nil {
+		p.metrics.Clients(p.metricClients(ctx, list))
+	}
+	p.hub.Publish(Message{Kind: "clients", Data: list})
+}
+
+// recordClients diffs a client poll into events and stores the clients and
+// their samples. The caller holds clientsMu.
+func (p *Poller) recordClients(ctx context.Context, list []deco.WifiClient) ([]events.Event, error) {
+	evs, presence := p.engine.Clients(list)
+	if err := p.store.SaveClients(ctx, p.opts.NetworkID, list, presence); err != nil {
+		return nil, err
 	}
 	samples := make([]store.ClientSample, 0, len(presence))
 	listed := make(map[string]bool, len(list))
@@ -242,17 +266,34 @@ func (p *Poller) Fast(ctx context.Context) {
 			samples = append(samples, store.ClientSample{MAC: mac})
 		}
 	}
-	if err = p.store.AddSamples(ctx, p.opts.NetworkID, nil, samples); err != nil {
-		return
+	if err := p.store.AddSamples(ctx, p.opts.NetworkID, nil, samples); err != nil {
+		return nil, err
 	}
-	p.mu.Lock()
-	p.snap.Clients, p.snap.FastAt = list, p.now()
-	p.mu.Unlock()
-	p.emit(ctx, evs)
-	if p.metrics != nil {
-		p.metrics.Clients(p.metricClients(ctx, list))
+	return evs, nil
+}
+
+// DeleteClients removes clients from Atlantis: their rows, history and
+// client events, and the engine's memory of them. Nothing changes on the
+// Deco. A deleted device that is still or again connected shows up at the
+// next poll as a new device. With all set, macs is ignored and the whole
+// client list is cleared; the devices still connected then come back at
+// the next poll without client.joined. It returns how many clients were
+// removed.
+func (p *Poller) DeleteClients(ctx context.Context, macs []string, all bool) (int64, error) {
+	p.clientsMu.Lock()
+	defer p.clientsMu.Unlock()
+	if all {
+		n, err := p.store.DeleteAllClients(ctx, p.opts.NetworkID)
+		if err == nil {
+			p.engine.ForgetAllClients()
+		}
+		return n, err
 	}
-	p.hub.Publish(Message{Kind: "clients", Data: list})
+	n, err := p.store.DeleteClients(ctx, p.opts.NetworkID, macs)
+	if err == nil {
+		p.engine.Forget(macs...)
+	}
+	return n, err
 }
 
 // metricClients attaches the user's alias and watch flag for labelling.
