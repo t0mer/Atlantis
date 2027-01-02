@@ -359,6 +359,78 @@ func (s *Server) patchClient(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"mac": c.MAC, "alias": c.Alias, "watch": c.Watch, "tags": c.Tags, "deco_renamed": renamed})
 }
 
+// maxDeleteClients caps how many devices one request may delete.
+const maxDeleteClients = 1000
+
+// deleteClient removes one device and its history from Atlantis. The Deco
+// is not changed: the device is not blocked, and if it connects again it
+// shows up as a new device.
+func (s *Server) deleteClient(w http.ResponseWriter, r *http.Request) {
+	mac := deco.NormalizeMAC(pathParam(r, "mac"))
+	n, err := runOf(r.Context()).Poller.DeleteClients(r.Context(), []string{mac}, false)
+	if err == nil && n == 0 {
+		err = store.ErrNotFound
+	}
+	s.audit(context.WithoutCancel(r.Context()), userFrom(r.Context()), "client.delete", mac, err)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteSelectedClients removes the listed devices and their history from
+// Atlantis, as deleteClient does for one. MACs that are not stored are
+// skipped; the answer says how many were deleted.
+func (s *Server) deleteSelectedClients(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		MACs []string `json:"macs"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if len(body.MACs) == 0 || len(body.MACs) > maxDeleteClients {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("list 1 to %d MAC addresses in macs", maxDeleteClients))
+		return
+	}
+	macs := make([]string, 0, len(body.MACs))
+	for _, m := range body.MACs {
+		if m = deco.NormalizeMAC(m); !slices.Contains(macs, m) {
+			macs = append(macs, m)
+		}
+	}
+	n, err := runOf(r.Context()).Poller.DeleteClients(r.Context(), macs, false)
+	s.audit(context.WithoutCancel(r.Context()), userFrom(r.Context()), "client.delete", strings.Join(macs, " "), err)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"deleted": n})
+}
+
+// deleteAllClients clears the client list: every device, its history and
+// all client events, in Atlantis only. Decos and their history stay, and
+// the devices still connected come back at the next poll as a fresh list.
+func (s *Server) deleteAllClients(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Confirm != "DELETE" {
+		writeError(w, http.StatusBadRequest, `type "DELETE" to confirm; this deletes every device and its history from Atlantis`)
+		return
+	}
+	n, err := runOf(r.Context()).Poller.DeleteClients(r.Context(), nil, true)
+	s.audit(context.WithoutCancel(r.Context()), userFrom(r.Context()), "client.delete_all", fmt.Sprintf("%d devices", n), err)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"deleted": n})
+}
+
 // wifiView is the Wi-Fi settings plus which fields Atlantis may change per
 // network (only writes verified on a real Deco).
 type wifiView struct {
